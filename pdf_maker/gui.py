@@ -8,7 +8,8 @@ from typing import Callable, Optional
 from tkinterdnd2 import COPY, DND_FILES, TkinterDnD
 
 from pdf_maker.config import load_output_folder, save_output_folder
-from pdf_maker.core import PdfReplaceError, replace_first_page
+from pdf_maker.core import save_pdf
+from pdf_maker.preview import Preview
 
 # -- цветовая палитра ------------------------------------------------------
 BG = "#f4f6fb"
@@ -24,7 +25,7 @@ DROP_BG_ACTIVE = "#eef3fe"
 SUCCESS = "#1a7f37"
 ERROR = "#c62828"
 
-DROP_HINT = "⤓  Перетащите PDF сюда или нажмите, чтобы выбрать"
+DROP_HINT = "Перетащите PDF сюда или нажмите для выбора"
 
 
 class PdfMakerApp(TkinterDnD.Tk):
@@ -145,17 +146,21 @@ class PdfMakerApp(TkinterDnD.Tk):
         построения интерфейса и берём его с запасом.
         """
         self.update_idletasks()
-        width = max(self.winfo_reqwidth() + 20, 640)
-        height = self.winfo_reqheight() + 30
+        width = max(self.winfo_reqwidth(), 900)
+        height = self.winfo_reqheight() + 12
         self.minsize(width, height)
+        width = max(width, min(1080, self.winfo_screenwidth() - 48))
+        height = max(height, min(730, self.winfo_screenheight() - 100))
         x = (self.winfo_screenwidth() - width) // 2
         y = (self.winfo_screenheight() - height) // 3
         self.geometry(f"{width}x{height}+{max(x, 0)}+{max(y, 0)}")
 
     # -- построение интерфейса ------------------------------------------
     def _build_ui(self) -> None:
-        container = ttk.Frame(self, padding=20)
-        container.pack(fill="both", expand=True)
+        body = ttk.Frame(self, padding=16)
+        body.pack(fill="both", expand=True)
+        container = ttk.Frame(body)
+        container.pack(side="left", fill="y", padx=(0, 16))
 
         self._build_header(container)
 
@@ -163,14 +168,12 @@ class PdfMakerApp(TkinterDnD.Tk):
         self._add_file_row(
             files_card,
             label="Исходный PDF",
-            hint="Документ, у которого будет заменена первая страница",
             var=self.source_path,
             browse_command=self._browse_source,
         )
         self._add_file_row(
             files_card,
-            label="Новый лист (PDF, ровно 1 страница)",
-            hint="Эта страница станет новой первой страницей результата",
+            label="Титульный лист · 1 страница PDF",
             var=self.replacement_path,
             browse_command=self._browse_replacement,
             last=True,
@@ -180,34 +183,45 @@ class PdfMakerApp(TkinterDnD.Tk):
         self._build_save_section(save_card)
 
         self._build_action_and_status(container)
+        self.preview = Preview(body, self._set_ready)
+        self.preview.pack(side="right", fill="both", expand=True)
+        for path in (self.source_path, self.replacement_path):
+            path.trace_add("write", self._refresh_preview)
+        self._refresh_preview()
+
+    def _refresh_preview(self, *_args) -> None:
+        self.open_folder_button.pack_forget()
+        self._set_status("")
+        self.preview.load(self.source_path.get().strip(), self.replacement_path.get().strip())
+
+    def _set_ready(self, ready: bool) -> None:
+        self.run_button.state(["!disabled" if ready else "disabled"])
 
     def _build_header(self, parent: ttk.Frame) -> None:
         header = ttk.Frame(parent)
-        header.pack(fill="x", pady=(0, 16))
-        ttk.Label(header, text="📄  PDF Maker", style="Title.TLabel").pack(anchor="w")
-        ttk.Label(
-            header,
-            text="Заменяет первый лист PDF-документа страницей из другого файла",
-            style="Muted.TLabel",
-        ).pack(anchor="w", pady=(2, 0))
+        header.pack(fill="x", pady=(0, 10))
+        self._logo = tk.PhotoImage(file=str(Path(__file__).with_name("logo.png"))).subsample(6)
+        ttk.Label(header, image=self._logo).pack(side="left", padx=(0, 10))
+        ttk.Label(header, text="PDF Maker", style="Title.TLabel").pack(anchor="w")
+        ttk.Label(header, text="Замена первой страницы", style="Muted.TLabel").pack(anchor="w")
 
     def _make_card(self, parent: ttk.Frame, title: str) -> ttk.LabelFrame:
-        card = ttk.LabelFrame(parent, text=title, style="Card.TLabelframe", padding=16)
-        card.pack(fill="x", pady=(0, 16))
+        card = ttk.LabelFrame(parent, text=title, style="Card.TLabelframe", padding=12)
+        card.pack(fill="x", pady=(0, 10))
         return card
 
-    def _add_file_row(self, card, label, hint, var, browse_command, last=False) -> None:
+    def _add_file_row(self, card, label, var, browse_command, last=False) -> None:
         row = ttk.Frame(card, style="Card.TFrame")
         row.pack(fill="x", pady=(0, 0 if last else 14))
 
         ttk.Label(row, text=label, style="CardBold.TLabel").pack(anchor="w")
-        ttk.Label(row, text=hint, style="CardMuted.TLabel").pack(anchor="w", pady=(0, 4))
 
         inner = ttk.Frame(row, style="Card.TFrame")
         inner.pack(fill="x")
         inner.columnconfigure(0, weight=1)
 
-        entry = ttk.Entry(inner, textvariable=var)
+        entry = ttk.Entry(inner, textvariable=var, width=39)
+        self._show_path_end(entry, var)
         entry.grid(row=0, column=0, sticky="we", padx=(0, 8))
         ttk.Button(inner, text="Обзор…", command=browse_command).grid(row=0, column=1)
 
@@ -218,16 +232,26 @@ class PdfMakerApp(TkinterDnD.Tk):
             bg=DROP_BG,
             fg=TEXT_MUTED,
             font=("Segoe UI", 9),
-            pady=12,
+            pady=5,
             cursor="hand2",
             highlightthickness=1,
             highlightbackground=BORDER,
         )
-        drop_zone.pack(fill="x", pady=(8, 0))
+        drop_zone.pack(fill="x", pady=(4, 0))
         drop_zone.bind("<Button-1>", lambda _e: browse_command())
 
         for widget in (entry, drop_zone):
             self._register_drop_target(widget, var, drop_zone)
+
+    def _show_path_end(self, entry: ttk.Entry, path: tk.StringVar) -> None:
+        # Видимым оставляем имя файла, не сдвигая текст во время ручного ввода.
+        def scroll(*_args):
+            if self.focus_get() != entry:
+                entry.xview_moveto(1)
+
+        path.trace_add("write", lambda *_: self.after_idle(scroll))
+        entry.bind("<FocusOut>", lambda _: self.after_idle(scroll))
+        entry.bind("<Map>", lambda _: self.after_idle(scroll))
 
     def _register_drop_target(self, widget: tk.Widget, var: tk.StringVar, drop_zone: tk.Label) -> None:
         def highlight(active: bool) -> None:
@@ -270,18 +294,13 @@ class PdfMakerApp(TkinterDnD.Tk):
 
     def _build_save_section(self, card: ttk.LabelFrame) -> None:
         folder_row = ttk.Frame(card, style="Card.TFrame")
-        folder_row.pack(fill="x", pady=(0, 14))
+        folder_row.pack(fill="x", pady=(0, 8))
         ttk.Label(folder_row, text="Папка сохранения", style="CardBold.TLabel").pack(anchor="w")
-        ttk.Label(
-            folder_row,
-            text="Файл будет сохранён в эту папку — она запоминается для следующего раза",
-            style="CardMuted.TLabel",
-        ).pack(anchor="w", pady=(0, 4))
-
         folder_inner = ttk.Frame(folder_row, style="Card.TFrame")
         folder_inner.pack(fill="x")
         folder_inner.columnconfigure(0, weight=1)
         folder_entry = ttk.Entry(folder_inner, textvariable=self.output_folder, state="readonly")
+        self._show_path_end(folder_entry, self.output_folder)
         folder_entry.grid(row=0, column=0, sticky="we", padx=(0, 8))
         ttk.Button(folder_inner, text="Изменить папку…", command=self._browse_output_folder).grid(
             row=0, column=1
@@ -290,9 +309,6 @@ class PdfMakerApp(TkinterDnD.Tk):
         name_row = ttk.Frame(card, style="Card.TFrame")
         name_row.pack(fill="x")
         ttk.Label(name_row, text="Имя нового файла", style="CardBold.TLabel").pack(anchor="w")
-        ttk.Label(
-            name_row, text="Расширение .pdf добавится автоматически, если не указано", style="CardMuted.TLabel"
-        ).pack(anchor="w", pady=(0, 4))
         ttk.Entry(name_row, textvariable=self.output_filename).pack(fill="x")
 
     def _build_action_and_status(self, parent: ttk.Frame) -> None:
@@ -300,7 +316,7 @@ class PdfMakerApp(TkinterDnD.Tk):
         action_row.pack(fill="x", pady=(8, 12))
         self.run_button = ttk.Button(
             action_row,
-            text="Заменить и сохранить",
+            text="Сохранить PDF",
             style="Accent.TButton",
             command=self._run,
         )
@@ -308,15 +324,14 @@ class PdfMakerApp(TkinterDnD.Tk):
 
         status_row = ttk.Frame(parent)
         status_row.pack(fill="x")
-        self.status_var = tk.StringVar(
-            value="Выберите файлы и папку сохранения, затем нажмите «Заменить и сохранить»."
-        )
+        self.status_var = tk.StringVar()
         self.status_label = ttk.Label(
             status_row,
             textvariable=self.status_var,
             style="Status.TLabel",
             foreground=TEXT_MUTED,
-            wraplength=560,
+            width=32,
+            wraplength=245,
             justify="left",
         )
         self.status_label.pack(side="left", fill="x", expand=True)
@@ -366,16 +381,12 @@ class PdfMakerApp(TkinterDnD.Tk):
 
     # -- основное действие --------------------------------------------------
     def _run(self) -> None:
-        source = self.source_path.get().strip()
-        replacement = self.replacement_path.get().strip()
+        data = self.preview.data
+        if data is None:
+            return
         folder = self.output_folder.get().strip()
         filename = self.output_filename.get().strip()
 
-        if not source or not replacement:
-            messagebox.showwarning(
-                "Не все поля заполнены", "Укажите исходный PDF и PDF с новым листом."
-            )
-            return
         if not folder:
             messagebox.showwarning("Папка не выбрана", "Выберите папку для сохранения результата.")
             return
@@ -399,20 +410,16 @@ class PdfMakerApp(TkinterDnD.Tk):
                 return
 
         try:
-            replace_first_page(source, replacement, output_path)
-        except PdfReplaceError as exc:
-            self._set_status(f"Ошибка: {exc}", ERROR)
-            messagebox.showerror("Ошибка", str(exc))
-            return
+            save_pdf(data, output_path)
         except Exception as exc:  # noqa: BLE001 — показываем пользователю любую иную ошибку
             self._set_status(f"Непредвиденная ошибка: {exc}", ERROR)
             messagebox.showerror("Непредвиденная ошибка", str(exc))
             return
 
         self._last_output_path = output_path
-        self._set_status(f"Готово! Сохранено как «{safe_name}» в выбранной папке.", SUCCESS)
+        self._set_status(f"Сохранено: {safe_name}", SUCCESS)
         self.open_folder_button.pack(side="right")
-        messagebox.showinfo("Готово", f"Файл успешно сохранён:\n{output_path}")
+
 
 
 def main() -> None:
