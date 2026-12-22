@@ -33,6 +33,8 @@ class PdfMakerApp(TkinterDnD.Tk):
     def __init__(self) -> None:
         super().__init__()
         self.title("PDF Maker — замена первого листа")
+        logo = Path(__file__).with_name("logo.png")
+        self.iconphoto(True, tk.PhotoImage(master=self, file=str(logo)))
         self.configure(bg=BG)
 
         self.source_path = tk.StringVar()
