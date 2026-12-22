@@ -7,7 +7,8 @@ from pypdf import PdfReader, PdfWriter
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from pdf_maker.core import PdfReplaceError, replace_first_page
+from pdf_maker.core import PdfReplaceError, build_pdf, replace_first_page, save_pdf
+from pdf_maker.render import render_page
 
 
 def _make_pdf(path: Path, page_count: int, size=(200, 200)) -> None:
@@ -17,6 +18,22 @@ def _make_pdf(path: Path, page_count: int, size=(200, 200)) -> None:
         writer.add_blank_page(width=size[0], height=size[1])
     with open(path, "wb") as f:
         writer.write(f)
+
+
+def test_preview_matches_saved_document(tmp_path):
+    source = tmp_path / "source.pdf"
+    cover = tmp_path / "cover.pdf"
+    output = tmp_path / "result.pdf"
+    _make_pdf(source, 3, (400, 200))
+    _make_pdf(cover, 1, (200, 400))
+    data = build_pdf(source, cover)
+    first, count = render_page(data, 0, 300, 300, 1)
+    assert count == 3
+    assert first.size == (150, 300)
+    assert render_page(data, 2, 300, 300, 2)[0].size == (600, 300)
+    assert not output.exists()
+    save_pdf(data, output)
+    assert output.read_bytes() == data
 
 
 def test_replace_first_page_success(tmp_path):

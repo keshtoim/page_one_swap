@@ -2,6 +2,7 @@
 
 Не зависит от GUI — можно использовать и из командной строки, и из тестов.
 """
+from io import BytesIO
 from pathlib import Path
 from typing import Union
 
@@ -30,6 +31,17 @@ def replace_first_page(
         как PDF, исходный файл пуст или файл замены содержит не ровно одну
         страницу.
     """
+    save_pdf(build_pdf(source_pdf, replacement_pdf), output_pdf)
+
+
+def save_pdf(data: bytes, output_pdf: PathLike) -> None:
+    path = Path(output_pdf)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(data)
+
+
+def build_pdf(source_pdf: PathLike, replacement_pdf: PathLike) -> bytes:
+    """Собирает документ в памяти, чтобы сохранить именно показанную версию."""
     source_path = Path(source_pdf)
     replacement_path = Path(replacement_pdf)
 
@@ -62,9 +74,6 @@ def replace_first_page(
     for page in source_reader.pages[1:]:
         writer.add_page(page)
 
-    output_path = Path(output_pdf)
-    if output_path.parent:
-        output_path.parent.mkdir(parents=True, exist_ok=True)
-
-    with open(output_path, "wb") as f:
-        writer.write(f)
+    buffer = BytesIO()
+    writer.write(buffer)
+    return buffer.getvalue()
